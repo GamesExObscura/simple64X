@@ -62,4 +62,4 @@ Windows, MSYS2 MinGW-w64 with Qt 6, SDL2, CMake and Ninja. `build.sh` builds eve
 
 ## License and credits
 
-Licensed under GPL-3.0, as simple64. Thanks to Logan McNaughton (loganmc10) and the simple64 contributors, the mupen64plus team, parallel-rdp, and the GLideN64 team.
+Licensed under GPL-3.0, as simple64. Thanks to Logan McNaughton (loganmc10) and the simple64 contributors, the mupen64plus team, parallel-rdp, and the GLideN64 team. The people who have contributed to those projects are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md).
