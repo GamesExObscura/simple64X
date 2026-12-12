@@ -28,6 +28,9 @@
 #include "osal/preproc.h"
 
 enum { RDRAM_MAX_SIZE = 0x800000 };
+/* RDRAM_MAX_SIZE remains the legacy savestate payload size. The final MiB
+ * of the 64 MiB address space belongs to registers, not usable RAM. */
+enum { RDRAM_EXTENDED_SIZE = 0x3f00000 };
 enum { CART_ROM_MAX_SIZE = 0x4000000 };
 enum { DD_ROM_MAX_SIZE = 0x400000 };
 

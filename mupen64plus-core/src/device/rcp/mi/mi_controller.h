@@ -66,6 +66,9 @@ void poweron_mi(struct mi_controller* mi);
 void read_mi_regs(void* opaque, uint32_t address, uint32_t* value);
 void write_mi_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask);
 
+/* Consume one uncached CPU repeat-mode write to RDRAM. */
+int mi_repeat_write(struct mi_controller* mi, uint32_t address, uint64_t value, uint64_t mask, unsigned int width);
+
 void raise_rcp_interrupt(struct mi_controller* mi, uint32_t mi_intr);
 void signal_rcp_interrupt(struct mi_controller* mi, uint32_t mi_intr);
 void clear_rcp_interrupt(struct mi_controller* mi, uint32_t mi_intr);

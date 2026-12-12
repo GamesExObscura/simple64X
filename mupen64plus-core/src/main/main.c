@@ -420,6 +420,11 @@ int main_set_core_defaults(void)
     ConfigSetDefaultBool(g_CoreConfig, "OnScreenDisplay", 1, "Draw on-screen display if True, otherwise don't draw OSD");
     ConfigSetDefaultBool(g_CoreConfig, "NoCompiledJump", 0, "Disable compiled jump commands in dynamic recompiler (should be set to False) ");
     ConfigSetDefaultBool(g_CoreConfig, "DisableExtraMem", 0, "Disable 4MB expansion RAM pack. May be necessary for some games");
+    ConfigSetDefaultBool(g_CoreConfig, "ExpandedRDRAM", 0,
+        "Experimental homebrew memory: 64 MiB address space with 63 MiB usable RAM. "
+        "Off by default; can be enabled per game. Boot still reports the standard 8 MiB; "
+        "homebrew must explicitly use upper RAM. Graphics and DMA retain their 24-bit address limits. "
+        "Uses separate, incompatible extended-memory savestates. Ignored for netplay or DisableExtraMem.");
     ConfigSetDefaultBool(g_CoreConfig, "AutoStateSlotIncrement", 0, "Increment the save state slot after each save operation");
     ConfigSetDefaultInt(g_CoreConfig, "CurrentStateSlot", 0, "Save state slot (0-9) to use when saving/loading the emulator state");
     ConfigSetDefaultBool(g_CoreConfig, "EnableDebugger", 0, "Activate the R4300 debugger when ROM execution begins, if core was built with Debugger support");
@@ -1679,6 +1684,14 @@ m64p_error main_run(void)
     netplay_sync_settings(&count_per_op, &count_per_op_denom_pot, &disable_extra_mem, &si_dma_duration, &emumode, &no_compiled_jump);
 
     rdram_size = (disable_extra_mem == 0) ? 0x800000 : 0x400000;
+    if (ConfigGetParamBool(g_CoreConfig, "ExpandedRDRAM")) {
+        if (!netplay_is_init() && !disable_extra_mem) {
+            rdram_size = RDRAM_EXTENDED_SIZE;
+            DebugMessage(M64MSG_INFO, "Expanded homebrew RDRAM: 63 MiB usable; standard 8 MiB boot banks, 24-bit RCP DMA/video");
+        } else {
+            DebugMessage(M64MSG_WARNING, "ExpandedRDRAM ignored: netplay or DisableExtraMem requires standard memory");
+        }
+    }
 
     cheat_add_hacks(&g_cheat_ctx, ROM_PARAMS.cheats);
 

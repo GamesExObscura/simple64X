@@ -59,6 +59,9 @@ enum { DD_DISK_ID_OFFSET = 0x43670 };
 
 static const char* savestate_magic = "M64+SAVE";
 static const int savestate_latest_version = 0x00010900;  /* 1.9 */
+/* Major version 2 prevents old cores from silently discarding upper RAM. */
+static const unsigned int savestate_extended_version = 0x00020900;
+static const char savestate_extended_magic[8] = "S64XRAM";
 
 static savestates_job job = savestates_job_nothing;
 static savestates_type type = savestates_type_unknown;
@@ -100,6 +103,11 @@ static char *savestates_generate_path(savestates_type type)
         switch (type)
         {
             case savestates_type_m64p:
+                /* Keep extended-memory slots from overwriting normal slots. */
+                if (g_dev.rdram.dram_size > RDRAM_MAX_SIZE) {
+                    filepath = formatstr("%s%s.xram.st%d", get_savestatepath(), get_savestatefilename(), slot);
+                    break;
+                }
                 /* check if old file path exists, if it does then use that */
                 filepath = formatstr("%s%s.st%d", get_savestatepath(), ROM_SETTINGS.goodname, slot);
                 if (get_file_size(filepath, &size) != file_ok || size == 0)
@@ -192,6 +200,9 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
     unsigned char header[44];
     gzFile f;
     unsigned int version;
+    int extended_state;
+    size_t extended_size = dev->rdram.dram_size > RDRAM_MAX_SIZE
+        ? dev->rdram.dram_size - RDRAM_MAX_SIZE : 0;
     int i;
     uint32_t FCR31;
 
@@ -237,6 +248,16 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
     version = (version << 8) | *curr++;
     version = (version << 8) | *curr++;
     version = (version << 8) | *curr++;
+    extended_state = (version == savestate_extended_version);
+    if (extended_state != (extended_size != 0)) {
+        main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT,
+            "State memory mode does not match. Restart the game with the matching ExpandedRDRAM setting.");
+        gzclose(f);
+        SDL_UnlockMutex(savestates_lock);
+        return 0;
+    }
+    if (extended_state)
+        version = savestate_latest_version;
     if((version >> 16) != (savestate_latest_version >> 16))
     {
         main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "State version (%08x) isn't compatible. Please update Mupen64Plus.", version);
@@ -256,7 +277,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
 
     /* Read the rest of the savestate */
     savestateSize = 16788244;
-    savestateData = curr = (unsigned char *)malloc(savestateSize);
+    savestateData = curr = (unsigned char *)malloc(savestateSize + extended_size);
     if (savestateData == NULL)
     {
         main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Insufficient memory to load state.");
@@ -319,6 +340,21 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
         }
     }
 
+    if (extended_state) {
+        unsigned char extension_header[12];
+        unsigned char trailing;
+        if (gzread(f, extension_header, sizeof(extension_header)) != sizeof(extension_header) ||
+            memcmp(extension_header, savestate_extended_magic, 8) != 0 ||
+            load_leu32(extension_header + 8) != dev->rdram.dram_size ||
+            gzread(f, savestateData + savestateSize, (unsigned int)extended_size) != (int)extended_size ||
+            gzread(f, &trailing, 1) != 0 || !gzeof(f)) {
+            main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "Invalid or incomplete expanded-memory savestate.");
+            free(savestateData);
+            gzclose(f);
+            SDL_UnlockMutex(savestates_lock);
+            return 0;
+        }
+    }
     gzclose(f);
     SDL_UnlockMutex(savestates_lock);
 
@@ -972,7 +1008,7 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
          */
         for (i = 0; i < RDRAM_MAX_MODULES_COUNT; ++i) {
             memcpy(dev->rdram.regs[i], dev->rdram.regs[0], RDRAM_REGS_COUNT*sizeof(dev->rdram.regs[0][0]));
-            dev->rdram.regs[i][RDRAM_DEVICE_ID_REG] = ri_address_to_id_field(i * 0x200000) << 2;
+            dev->rdram.regs[i][RDRAM_DEVICE_ID_REG] = ri_address_to_id_field(ri_address(i * 0x200000), 0) << 2;
         }
 
         /* dd state */
@@ -990,6 +1026,11 @@ static int savestates_load_m64p(struct device* dev, char *filepath)
 
     *r4300_cp0_last_addr(&dev->r4300.cp0) = *r4300_pc(&dev->r4300);
 
+    if (extended_state) {
+        unsigned char* extra = savestateData + savestateSize;
+        COPYARRAY(dev->rdram.dram + RDRAM_MAX_SIZE/4, extra, uint32_t, extended_size/4);
+    }
+    rdram_restore_mapping(&dev->rdram);
     free(savestateData);
     main_message(M64MSG_STATUS, OSD_BOTTOM_LEFT, "State loaded from: %s", namefrompath(filepath));
     return 1;
@@ -1127,6 +1168,9 @@ static void savestates_save_m64p_work(struct work_struct *work)
 static int savestates_save_m64p(const struct device* dev, char *filepath)
 {
     unsigned char outbuf[4];
+    const size_t extended_size = dev->rdram.dram_size > RDRAM_MAX_SIZE
+        ? dev->rdram.dram_size - RDRAM_MAX_SIZE : 0;
+    const unsigned int version = extended_size ? savestate_extended_version : savestate_latest_version;
     int i;
 
     char queue[1024];
@@ -1153,6 +1197,8 @@ static int savestates_save_m64p(const struct device* dev, char *filepath)
 
     // Allocate memory for the save state data
     save->size = 16788288 + sizeof(queue) + 4 + 4096 + 2129952;
+    if (extended_size)
+        save->size += 12 + extended_size;
     save->data = curr = malloc(save->size);
     if (save->data == NULL)
     {
@@ -1168,10 +1214,10 @@ static int savestates_save_m64p(const struct device* dev, char *filepath)
     // Write the save state data to memory
     PUTARRAY(savestate_magic, curr, unsigned char, 8);
 
-    outbuf[0] = (savestate_latest_version >> 24) & 0xff;
-    outbuf[1] = (savestate_latest_version >> 16) & 0xff;
-    outbuf[2] = (savestate_latest_version >>  8) & 0xff;
-    outbuf[3] = (savestate_latest_version >>  0) & 0xff;
+    outbuf[0] = (version >> 24) & 0xff;
+    outbuf[1] = (version >> 16) & 0xff;
+    outbuf[2] = (version >>  8) & 0xff;
+    outbuf[3] = (version >>  0) & 0xff;
     PUTARRAY(outbuf, curr, unsigned char, 4);
 
     PUTARRAY(ROM_SETTINGS.MD5, curr, char, 32);
@@ -1551,6 +1597,11 @@ static int savestates_save_m64p(const struct device* dev, char *filepath)
     /* extra fpu state */
     PUTDATA(curr, uint32_t, dev->r4300.current_rounding_mode);
 
+    if (extended_size) {
+        PUTARRAY(savestate_extended_magic, curr, char, 8);
+        PUTDATA(curr, uint32_t, (uint32_t)dev->rdram.dram_size);
+        PUTARRAY(dev->rdram.dram + RDRAM_MAX_SIZE/4, curr, uint32_t, extended_size/4);
+    }
     init_work(&save->work, savestates_save_m64p_work);
     queue_work(&save->work);
 

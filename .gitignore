@@ -17,3 +17,5 @@ RUN GLIDEN CHECKPOINT *.cmd
 .github/
 **/.github/
 pull_repos.sh
+ISSUES-*-PRIVATE.md
+LOCAL-UPDATE-*.md

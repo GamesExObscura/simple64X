@@ -39,6 +39,7 @@ qt_add_executable(simple64-gui
     mainwindow.ui
     main.cpp
     mainwindow.cpp
+    expandedrdramaction.h
     vidext.cpp
     settingsdialog.cpp
     interface/common.cpp

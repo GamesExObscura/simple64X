@@ -383,7 +383,7 @@ int r4300_write_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_
     invalidate_r4300_cached_code(r4300, R4300_KSEG1 + address, 4);
     if (r4300->cached)
         dcache_write32(r4300, address & ~UINT32_C(3), value, mask);
-    else
+    else if (!mi_repeat_write(r4300->mi, address & ~UINT32_C(3), value, mask, 4))
         mem_write32(mem_get_handler(r4300->mem, address), address & ~UINT32_C(3), value, mask);
 
     return 1;
@@ -412,7 +412,7 @@ int r4300_write_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64
         dcache_write32(r4300, address + 0, value >> 32, mask >> 32);
         dcache_write32(r4300, address + 4, (uint32_t) value, (uint32_t) mask);
     }
-    else
+    else if (!mi_repeat_write(r4300->mi, address, value, mask, 8))
     {
         const struct mem_handler* handler = mem_get_handler(r4300->mem, address);
         mem_write32(handler, address + 0, value >> 32, mask >> 32);

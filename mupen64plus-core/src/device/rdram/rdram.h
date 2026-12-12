@@ -53,6 +53,10 @@ struct rdram
 
     uint32_t* dram;
     size_t dram_size;
+    /* RCP DMA and video addresses are 24 bits wide. */
+    uint32_t rcp_dram_size;
+
+    uint8_t corrupted_handler;
 
     struct r4300_core* r4300;
 };
@@ -64,7 +68,7 @@ static osal_inline uint32_t rdram_reg(uint32_t address)
 
 static osal_inline uint32_t rdram_dram_address(uint32_t address)
 {
-    return (address & 0xffffff) >> 2;
+    return (address & 0x3ffffff) >> 2;
 }
 
 void init_rdram(struct rdram* rdram,
@@ -73,6 +77,7 @@ void init_rdram(struct rdram* rdram,
                 struct r4300_core* r4300);
 
 void poweron_rdram(struct rdram* rdram);
+void rdram_restore_mapping(struct rdram* rdram);
 
 void read_rdram_regs(void* opaque, uint32_t address, uint32_t* value);
 void write_rdram_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask);

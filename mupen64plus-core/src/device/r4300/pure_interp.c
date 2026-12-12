@@ -30,6 +30,7 @@
 #include "api/debugger.h"
 #include "api/m64p_types.h"
 #include "device/r4300/r4300_core.h"
+#include "device/r4300/idec.h"
 #include "device/rcp/rsp/rsp_core.h"
 #include "osal/preproc.h"
 
@@ -170,6 +171,10 @@ void InterpretOpcode(struct r4300_core* r4300)
 	if (op_address == NULL)
 		return;
 	uint32_t op = *op_address;
+	if (r4300_is_cop0_extension(op)) {
+		NOP(r4300, 0);
+		return;
+	}
 
 	switch ((op >> 26) & 0x3F) {
 	case 0: /* SPECIAL prefix */

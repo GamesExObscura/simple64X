@@ -253,6 +253,24 @@ uint32_t *fast_mem_access(struct r4300_core* r4300, uint32_t address);
 
 uint8_t r4300_translate_address(struct r4300_core* r4300, uint32_t* address, uint8_t* cached, uint8_t tlb_mode);
 
+/* Bridge N64 physical addresses in XKPHYS to the existing unmapped memory
+ * handlers. Recent libdragon uses these 64-bit data pointers for ROM I/O.
+ * Ordinary 32-bit addresses retain their existing translation path. This
+ * does not implement the extended mapped virtual-address regions. */
+static osal_inline uint32_t r4300_data_address(struct r4300_core* r4300, uint64_t base, int32_t offset)
+{
+    uint64_t address = base + (int64_t)offset;
+    if ((address >> 62) == 2 && (address & UINT64_C(0x07ffffffe0000000)) == 0) {
+        uint32_t status = r4300_cp0_regs(&r4300->cp0)[CP0_STATUS_REG];
+        if ((status & CP0_STATUS_KX) &&
+            ((status & (CP0_STATUS_EXL | CP0_STATUS_ERL)) || !(status & CP0_STATUS_MODE_MASK))) {
+            unsigned cca = (unsigned)(address >> 59) & 7;
+            return (uint32_t)address | (cca == 2 ? R4300_KSEG1 : R4300_KSEG0);
+        }
+    }
+    return (uint32_t)address;
+}
+
 int r4300_read_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_t* value);
 int r4300_read_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64_t* value);
 int r4300_write_aligned_word(struct r4300_core* r4300, uint32_t address, uint32_t value, uint32_t mask);

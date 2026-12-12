@@ -401,7 +401,12 @@ void rsp_interrupt_event(void* opaque)
 {
     struct rsp_core* sp = (struct rsp_core*)opaque;
 
-    sp->regs[SP_STATUS_REG] = sp->rsp_status;
+    /* Only BREAK defers the status register itself (do_SP_Task rolls it back
+     * to saved_status). A plain SP interrupt already exposes the new status;
+     * restoring its snapshot here can undo a CPU signal acknowledgement made
+     * while the interrupt was pending, deadlocking libdragon syncpoints. */
+    if (sp->rsp_wait & WAIT_PENDING_SP_INT_BROKE)
+        sp->regs[SP_STATUS_REG] = sp->rsp_status;
     sp->rsp_status = 0;
     sp->mi->r4300->cp0.interrupt_unsafe_state &= ~INTR_UNSAFE_RSP;
     raise_rcp_interrupt(sp->mi, MI_INTR_SP);

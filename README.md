@@ -49,6 +49,11 @@ simple64X is a Windows fork of [simple64](https://github.com/simple64/simple64),
 * Fixed Windows/MinGW build compatibility issues.
 * Added regression checks for Pak switching, save preservation, controller assignments, and Stadium compatibility.
 
+### Homebrew
+
+* Half-Life 64 and other homebrew built with recent libdragon no longer freeze at boot. The core now handles RDRAM setup during boot, libdragon's optional emulator-extension (EMUX) instructions, 64-bit cartridge data pointers, the LLD/SCD instructions, RDRAM repeat-mode writes, and two interrupt timing cases.
+* Optional **Settings > Expanded RAM (63 MiB)** for homebrew written to use extra memory. It is off by default and can also be set per game. Games and Half-Life 64 don't need it. Graphics and DMA still use the standard low 8 MiB, it is off during netplay, and its save states use separate slots (`.xram.st0`–`.xram.st9`).
+
 ### Updates
 
 * Update check: a startup pop-up only when a newer release exists (never during a game), Help > Check for Updates, and a Help setting to turn the startup check off.

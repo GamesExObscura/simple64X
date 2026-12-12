@@ -540,7 +540,7 @@ const struct r4300_idec* r4300_get_idec(uint32_t iw) {
 	const struct r4300_op_escape* escape;
 
 	/* handle NOP pseudo instruction */
-	if (iw == 0) {
+	if (iw == 0 || r4300_is_cop0_extension(iw)) {
 		return &r4300_op_table[336];
 	}
 

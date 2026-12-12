@@ -23,7 +23,7 @@
 #pragma comment(lib, "winhttp.lib")
 
 // This fork's own version, shown by -v and compared with the newest release.
-#define SIMPLE64X_VERSION "1.0.0"
+#define SIMPLE64X_VERSION "1.1.0"
 
 namespace simple64Update
 {

@@ -31,7 +31,7 @@
 #include <string.h>
 
 #define RDRAM_BCAST_ADDRESS_MASK UINT32_C(0x00080000)
-
+#define RDRAM_MODE_CE_MASK UINT32_C(0x80000000)
 
 /* XXX: deduce # of RDRAM modules from it's total size
  * Assume only 2Mo RDRAM modules.
@@ -41,7 +41,10 @@
  */
 static size_t get_modules_count(const struct rdram* rdram)
 {
-    return (rdram->dram_size) / 0x200000;
+    /* Extra memory is a CPU-accessible homebrew extension. Keep boot banks
+     * standard: IPL3 must not relocate its loader beyond 24-bit DMA reach. */
+    size_t boot_size = rdram->dram_size > RDRAM_MAX_SIZE ? RDRAM_MAX_SIZE : rdram->dram_size;
+    return boot_size / 0x200000;
 }
 
 static uint8_t cc_value(uint32_t mode_reg)
@@ -59,18 +62,24 @@ static osal_inline uint16_t idfield_value(uint32_t device_id)
 {
     return ((((device_id >> 26) & 0x3f) <<  0)
           | (((device_id >> 23) & 0x01) <<  6)
-          | (((device_id >> 16) & 0xff) <<  7)
+          | (((device_id >>  8) & 0xff) <<  7)
           | (((device_id >>  7) & 0x01) << 15));
+}
+
+static osal_inline uint8_t swapfield_value(uint32_t address_select)
+{
+    return ((((address_select >> 25) & 0x7f) << 0)
+          | (((address_select >> 15) & 0x01) << 7));
 }
 
 static size_t get_module(const struct rdram* rdram, uint32_t address)
 {
     size_t module;
     size_t modules = get_modules_count(rdram);
-    uint16_t id_field = ri_address_to_id_field(address);
-
+    uint16_t id_field;
 
     for (module = 0; module < modules; ++module) {
+        id_field = ri_address_to_id_field(ri_address(address), swapfield_value(rdram->regs[module][RDRAM_ADDR_SELECT_REG]));
         if (id_field == idfield_value(rdram->regs[module][RDRAM_DEVICE_ID_REG])) {
             return module;
         }
@@ -87,8 +96,6 @@ static void read_rdram_dram_corrupted(void* opaque, uint32_t address, uint32_t* 
     uint32_t addr = rdram_dram_address(address);
     size_t module;
 
-    *value = rdram->dram[addr];
-
     module = get_module(rdram, address);
     if (module == RDRAM_MAX_MODULES_COUNT) {
         *value = 0;
@@ -98,7 +105,14 @@ static void read_rdram_dram_corrupted(void* opaque, uint32_t address, uint32_t* 
 
     /* corrupt read value if CC value is not calibrated */
     uint32_t mode = rdram->regs[module][RDRAM_MODE_REG] ^ UINT32_C(0xc0c0c0c0);
-    if ((mode & 0x80000000) && (cc_value(mode) == 0)) {
+    if ((mode & RDRAM_MODE_CE_MASK) && (cc_value(mode) == 0)) {
+        *value = 0;
+        return;
+    }
+
+    if (address < rdram->dram_size) {
+        *value = rdram->dram[addr];
+    } else {
         *value = 0;
     }
 }
@@ -108,7 +122,7 @@ static void map_corrupt_rdram(struct rdram* rdram, int corrupt)
     struct mem_mapping mapping;
 
     mapping.begin = MM_RDRAM_DRAM;
-    mapping.end = MM_RDRAM_DRAM + rdram->dram_size - 1;
+    mapping.end = MM_RDRAM_DRAM + 0x3efffff;
     mapping.type = M64P_MEM_RDRAM;
     mapping.handler.opaque = rdram;
     mapping.handler.read32 = (corrupt)
@@ -131,7 +145,9 @@ void init_rdram(struct rdram* rdram,
 {
     rdram->dram = dram;
     rdram->dram_size = dram_size;
+    rdram->rcp_dram_size = dram_size > 0x1000000 ? 0x1000000 : (uint32_t)dram_size;
     rdram->r4300 = r4300;
+    rdram->corrupted_handler = 0;
 }
 
 void poweron_rdram(struct rdram* rdram)
@@ -160,11 +176,12 @@ void poweron_rdram(struct rdram* rdram)
 void read_rdram_regs(void* opaque, uint32_t address, uint32_t* value)
 {
     struct rdram* rdram = (struct rdram*)opaque;
+    rdram->r4300->mi->regs[MI_INIT_MODE_REG] &= ~UINT32_C(0x80);
     uint32_t reg = rdram_reg(address);
     size_t module;
 
-    if (address & RDRAM_BCAST_ADDRESS_MASK) {
-        DebugMessage(M64MSG_WARNING, "Reading from broadcast address is unsupported %08x", address);
+    if (reg >= RDRAM_REGS_COUNT || (address & RDRAM_BCAST_ADDRESS_MASK)) {
+        *value = 0;
         return;
     }
 
@@ -185,33 +202,15 @@ void read_rdram_regs(void* opaque, uint32_t address, uint32_t* value)
 void write_rdram_regs(void* opaque, uint32_t address, uint32_t value, uint32_t mask)
 {
     struct rdram* rdram = (struct rdram*)opaque;
+    rdram->r4300->mi->regs[MI_INIT_MODE_REG] &= ~UINT32_C(0x80);
     uint32_t reg = rdram_reg(address);
+    uint32_t mode;
+    uint8_t corrupted_handler = 0;
     size_t module;
     size_t modules = get_modules_count(rdram);
 
-    /* HACK: Detect when current Control calibration is about to start,
-     * so we can set corrupted rdram_dram handler
-     */
-    if (address & RDRAM_BCAST_ADDRESS_MASK && reg == RDRAM_DELAY_REG) {
-        map_corrupt_rdram(rdram, 1);
-    }
-
-    /* HACK: Detect when current Control calibration is over,
-     * so we can restore the original rdram_dram handler
-     * and let dynarec have it's fast_memory enabled.
-     */
-    if (address & RDRAM_BCAST_ADDRESS_MASK && reg == RDRAM_MODE_REG) {
-        map_corrupt_rdram(rdram, 0);
-
-        /* HACK: In the IPL3 procedure, at this point,
-         * the amount of detected memory can be found in s4 */
-        size_t ipl3_rdram_size = r4300_regs(rdram->r4300)[20] & UINT32_C(0x0fffffff);
-        if (ipl3_rdram_size != rdram->dram_size) {
-            DebugMessage(M64MSG_WARNING, "IPL3 detected %u MB of RDRAM != %u MB",
-                (uint32_t) ipl3_rdram_size / (1024*1024), (uint32_t) rdram->dram_size / (1024*1024));
-        }
-    }
-
+    if (reg >= RDRAM_REGS_COUNT)
+        return;
 
     if (address & RDRAM_BCAST_ADDRESS_MASK) {
         for (module = 0; module < modules; ++module) {
@@ -224,11 +223,37 @@ void write_rdram_regs(void* opaque, uint32_t address, uint32_t value, uint32_t m
             masked_write(&rdram->regs[module][reg], value, mask);
         }
     }
+
+    /* toggle corrupt handler based on CC value for all modules,
+     * only check values when writing to the mode register */
+    if (reg == RDRAM_MODE_REG) {
+        for (module = 0; module < modules; ++module) {
+            mode = rdram->regs[module][RDRAM_MODE_REG] ^ UINT32_C(0xc0c0c0c0);
+            corrupted_handler |= ((mode & RDRAM_MODE_CE_MASK) && (cc_value(mode) == 0));
+        }
+        if (rdram->corrupted_handler != corrupted_handler) {
+            map_corrupt_rdram(rdram, corrupted_handler);
+            rdram->corrupted_handler = corrupted_handler;
+        }
+    }
+}
+
+void rdram_restore_mapping(struct rdram* rdram)
+{
+    size_t modules = get_modules_count(rdram);
+    uint8_t corrupt = 0;
+    for (size_t module = 0; module < modules; ++module) {
+        uint32_t mode = rdram->regs[module][RDRAM_MODE_REG] ^ UINT32_C(0xc0c0c0c0);
+        corrupt |= ((mode & RDRAM_MODE_CE_MASK) && (cc_value(mode) == 0));
+    }
+    map_corrupt_rdram(rdram, corrupt);
+    rdram->corrupted_handler = corrupt;
 }
 
 void read_rdram_dram(void* opaque, uint32_t address, uint32_t* value)
 {
     struct rdram* rdram = (struct rdram*)opaque;
+    rdram->r4300->mi->regs[MI_INIT_MODE_REG] &= ~UINT32_C(0x80);
     uint32_t addr = rdram_dram_address(address);
     cp0_ram_interlock(rdram->r4300);
 

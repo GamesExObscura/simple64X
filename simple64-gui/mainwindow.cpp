@@ -33,6 +33,7 @@
 #include "hotkeydialog.h"
 #include "cheats.h"
 #include "gamesettingsdialog.h"
+#include "expandedrdramaction.h"
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include "interface/common.h"
@@ -897,6 +898,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     loadCoreLib();
     loadPlugins();
     refreshLibrary();
+
+    new ExpandedRdramAction(ui->menuSettings, m_currentGameSettingsAction,
+        [this] { return coreLib != nullptr && !isGameRunning(); },
+        [this](const QString &message) { statusBar()->showMessage(message, 5000); });
 
     if (coreLib)
     {

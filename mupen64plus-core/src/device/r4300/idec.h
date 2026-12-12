@@ -77,6 +77,16 @@ static osal_inline int64_t idec_imm(uint32_t iw, const struct r4300_idec* idec)
 /* Get instruction decoder */
 const struct r4300_idec* r4300_get_idec(uint32_t iw);
 
+/* Unused COP0 functions 0x20..0x3f are inert on VR4300. Libdragon uses
+ * this range for optional EMUX extensions, including unguarded profiler calls.
+ * We advertise no extensions and preserve every register.
+ * https://n64brew.dev/wiki/Emux
+ */
+static osal_inline int r4300_is_cop0_extension(uint32_t iw)
+{
+    return (iw & UINT32_C(0xfe000020)) == UINT32_C(0x42000020);
+}
+
 /* decode register */
 size_t idec_u53(uint32_t iw, uint8_t u53, uint8_t* u5);
 

@@ -26,6 +26,34 @@
 #include "device/r4300/cp0.h"
 #include "device/r4300/interrupt.h"
 #include "device/r4300/r4300_core.h"
+#include "device/memory/memory.h"
+#include "device/rdram/rdram.h"
+
+int mi_repeat_write(struct mi_controller* mi, uint32_t address, uint64_t value, uint64_t mask, unsigned int width)
+{
+    uint32_t mode = mi->regs[MI_INIT_MODE_REG];
+    struct rdram* rdram = mi->r4300->rdram;
+    if (!(mode & 0x80) || address >= rdram->dram_size)
+        return 0;
+
+    /* MI_MODE length is encoded as bytes minus one. The setting is consumed
+     * by one bus transaction; Rambus bursts wrap within a 2 KiB row. */
+    unsigned int length = (mode & 0x7f) + 1;
+    mi->regs[MI_INIT_MODE_REG] &= ~UINT32_C(0x80);
+    uint32_t row = address & ~UINT32_C(0x7ff);
+    invalidate_r4300_cached_code(mi->r4300, R4300_KSEG0 + row, 0x800);
+    invalidate_r4300_cached_code(mi->r4300, R4300_KSEG1 + row, 0x800);
+    for (unsigned int i = 0; i < length; ++i) {
+        uint32_t target = row | ((address + i) & 0x7ff);
+        unsigned int src_shift = (width - 1 - i % width) * 8;
+        unsigned int dst_shift = (3 - (target & 3)) * 8;
+        uint32_t byte_mask = (uint32_t)(mask >> src_shift) & 0xff;
+        uint32_t byte_value = (uint32_t)(value >> src_shift) & 0xff;
+        if (target < rdram->dram_size)
+            masked_write(&rdram->dram[target >> 2], byte_value << dst_shift, byte_mask << dst_shift);
+    }
+    return 1;
+}
 
 static int update_mi_init_mode(uint32_t* mi_init_mode, uint32_t w)
 {
